@@ -420,10 +420,12 @@ export default function RoomDetail() {
                 categoryBreakdown={dashboard.categoryBreakdown}
                 myCategoryBreakdown={dashboard.myCategoryBreakdown}
                 monthlyTrend={dashboard.monthlyTrend}
+                myMonthlyTrend={dashboard.myMonthlyTrend}
                 memberContribution={dashboard.memberContribution}
                 dailyTrend={dashboard.dailyTrend}
                 myDailyTrend={dashboard.myDailyTrend}
                 individualDailyTrend={dashboard.individualDailyTrend}
+                roomId={id}
               />
             </div>
 

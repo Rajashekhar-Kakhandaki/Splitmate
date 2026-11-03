@@ -18,6 +18,13 @@ const CATEGORIES = [
   "Other",
 ];
 
+function formatYMD(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
 function getSafeReceiptUrl(receiptUrl) {
   if (receiptUrl === null || receiptUrl === "") return null;
   if (typeof receiptUrl !== "string") return undefined;
@@ -279,17 +286,87 @@ async function getDashboard(req, res, next) {
       }
     }
 
-    // Monthly spending trend — last 6 months, oldest first (shared group expenses).
+    // Monthly spending trends (up to 12 months, oldest first)
+    // 1. Group monthly trend (shared group expenses)
+    // 2. Personal monthly trend (logged-in user's allocated share of expenses)
     const monthlyTrend = [];
-    for (let i = 5; i >= 0; i--) {
+    const myMonthlyTrend = [];
+    const trendMonthsCount = 12;
+
+    for (let i = trendMonthsCount - 1; i >= 0; i--) {
       const monthDate = new Date(startOfMonth.getFullYear(), startOfMonth.getMonth() - i, 1);
       const nextMonthDate = new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 1);
-      const total = allExpenses
-        .filter((e) => e.shares.length > 1 && e.date >= monthDate && e.date < nextMonthDate)
-        .reduce((sum, e) => sum + Number(e.amount), 0);
+      const lastDayOfMonth = new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 0);
+
+      const monthExpenses = allExpenses.filter(
+        (e) => e.date >= monthDate && e.date < nextMonthDate
+      );
+
+      // Group shared expenses (split with 2 or more members)
+      const groupExpenses = monthExpenses.filter((e) => e.shares.length > 1);
+      const groupTotal = groupExpenses.reduce((sum, e) => sum + Number(e.amount), 0);
+
+      // Personal expenses for logged-in user (allocated share of both shared and personal expenses)
+      let personalTotal = 0;
+      const personalExpenses = [];
+
+      for (const e of monthExpenses) {
+        const share = e.shares.find((s) => s.memberId === req.user.id);
+        if (share && Number(share.shareAmount) > 0) {
+          personalTotal += Number(share.shareAmount);
+          personalExpenses.push({
+            id: e.id,
+            title: e.title,
+            amount: Number(e.amount),
+            myShare: Number(share.shareAmount),
+            category: e.category,
+            date: e.date,
+            paidBy: e.paidBy,
+            payerName: e.payer?.name || "Member",
+            isPayer: e.paidBy === req.user.id,
+            sharesCount: e.shares.length,
+          });
+        }
+      }
+
+      const monthLabel = monthDate.toLocaleDateString("en-IN", { month: "short", year: "2-digit" });
+      const fullMonth = monthDate.toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+      const year = monthDate.getFullYear();
+      const monthIndex = monthDate.getMonth();
+      const startDate = formatYMD(monthDate);
+      const endDate = formatYMD(lastDayOfMonth);
+
       monthlyTrend.push({
-        month: monthDate.toLocaleDateString("en-IN", { month: "short", year: "2-digit" }),
-        total: round2(total),
+        month: monthLabel,
+        fullMonth,
+        year,
+        monthIndex,
+        startDate,
+        endDate,
+        total: round2(groupTotal),
+        expensesCount: groupExpenses.length,
+        expenses: groupExpenses.map((e) => ({
+          id: e.id,
+          title: e.title,
+          amount: Number(e.amount),
+          category: e.category,
+          date: e.date,
+          paidBy: e.paidBy,
+          payerName: e.payer?.name || "Member",
+          sharesCount: e.shares.length,
+        })),
+      });
+
+      myMonthlyTrend.push({
+        month: monthLabel,
+        fullMonth,
+        year,
+        monthIndex,
+        startDate,
+        endDate,
+        total: round2(personalTotal),
+        expensesCount: personalExpenses.length,
+        expenses: personalExpenses,
       });
     }
 
@@ -361,6 +438,7 @@ async function getDashboard(req, res, next) {
       categoryBreakdown,
       myCategoryBreakdown,
       monthlyTrend,
+      myMonthlyTrend,
       memberContribution,
       dailyTrend,
       myDailyTrend,

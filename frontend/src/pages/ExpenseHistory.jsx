@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import api, { receiptImageUrl } from "../lib/api";
 import { formatRupees } from "../lib/format";
 import AppHeader from "../components/AppHeader.jsx";
@@ -13,6 +13,7 @@ const labelCls = "text-[10px] font-mono uppercase tracking-widest text-ink/50 da
 
 export default function ExpenseHistory() {
   const { id } = useParams();
+  const [searchParams] = useSearchParams();
   const { user } = useAuth();
   const [room, setRoom] = useState(null);
   const [expenses, setExpenses] = useState(null);
@@ -22,10 +23,10 @@ export default function ExpenseHistory() {
   const [expandedSharesId, setExpandedSharesId] = useState(null);
   const [viewingReceipt, setViewingReceipt] = useState(null);
 
-  const [keyword, setKeyword] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [payer, setPayer] = useState("");
+  const [keyword, setKeyword] = useState(() => searchParams.get("keyword") || "");
+  const [from, setFrom] = useState(() => searchParams.get("from") || "");
+  const [to, setTo] = useState(() => searchParams.get("to") || "");
+  const [payer, setPayer] = useState(() => searchParams.get("payer") || "");
 
   useEffect(() => {
     api
