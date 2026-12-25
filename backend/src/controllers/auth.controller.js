@@ -1,8 +1,8 @@
 const bcrypt = require("bcrypt");
 const crypto = require("crypto");
-const nodemailer = require("nodemailer");
 const prisma = require("../prismaClient");
 const { signToken } = require("../utils/jwt");
+const { sendEmail } = require("../services/emailService");
 
 const SALT_ROUNDS = 10;
 
@@ -105,40 +105,54 @@ async function forgotPassword(req, res, next) {
       },
     });
 
-    // MOCK EMAIL OR REAL EMAIL
-    const resetLink = `${process.env.CLIENT_URL || "http://localhost:5173"}/reset-password/${resetToken}`;
-    
-    if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
-      // Send real email
-      try {
-        const transporter = nodemailer.createTransport({
-          host: process.env.SMTP_HOST,
-          port: process.env.SMTP_PORT || 587,
-          secure: process.env.SMTP_SECURE === "true", // true for 465, false for other ports
-          auth: {
-            user: process.env.SMTP_USER,
-            pass: process.env.SMTP_PASS,
-          },
-        });
+    const clientUrl = (process.env.CLIENT_URL || "http://localhost:5173").replace(/\/+$/, "");
+    const resetLink = `${clientUrl}/reset-password/${resetToken}`;
 
-        await transporter.sendMail({
-          from: `"SplitMate" <${process.env.SMTP_FROM || process.env.SMTP_USER}>`,
-          to: email,
-          subject: "Password Reset Request",
-          text: `You requested a password reset. Click the following link to reset your password: ${resetLink}\n\nIf you did not request this, please ignore this email.`,
-          html: `<p>You requested a password reset.</p><p><a href="${resetLink}">Click here to reset your password</a></p><p>If you did not request this, please ignore this email.</p>`,
-        });
-        console.log(`Real password reset email sent to ${email}`);
-      } catch (err) {
-        console.error("Failed to send real email. Check SMTP credentials.", err);
+    try {
+      const result = await sendEmail({
+        to: email,
+        subject: "SplitMate — Password Reset Request",
+        text: `You requested a password reset for your SplitMate account.\n\nClick the following link to reset your password (valid for 1 hour):\n${resetLink}\n\nIf you did not request this, please ignore this email.`,
+        html: `<p>You requested a password reset for your SplitMate account.</p><p><a href="${resetLink}">Click here to reset your password</a></p><p>This link will expire in 1 hour.</p><p>If you did not request this, please ignore this email.</p>`,
+      });
+
+      if (result.sent) {
+        console.log(`Password reset email sent to ${email} via ${result.provider}`);
+      } else {
+        // Fallback to console log for local development only
+        console.log("\n===========================================");
+        console.log("MOCK EMAIL SENT TO:", email);
+        console.log("SUBJECT: Password Reset Request");
+        console.log("LINK:", resetLink);
+        console.log("===========================================\n");
+
+        if (process.env.NODE_ENV === "production") {
+          await prisma.user.update({
+            where: { id: user.id },
+            data: { resetToken: null, resetTokenExpiry: null },
+          });
+          return res.status(503).json({
+            error: "Email service is not configured on the server. Please contact the admin.",
+          });
+        }
       }
-    } else {
-      // Fallback to console log for local development
-      console.log("\n===========================================");
-      console.log("MOCK EMAIL SENT TO:", email);
-      console.log("SUBJECT: Password Reset Request");
-      console.log("LINK:", resetLink);
-      console.log("===========================================\n");
+    } catch (mailErr) {
+      console.error("Failed to send password reset email:", {
+        to: email,
+        message: mailErr.message,
+        code: mailErr.code,
+        status: mailErr.status,
+      });
+
+      // Clean up the unsent token so stale tokens aren't left behind.
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { resetToken: null, resetTokenExpiry: null },
+      });
+
+      return res.status(502).json({
+        error: "Could not send password reset email right now. Please try again later or contact the admin.",
+      });
     }
 
     res.json({ message: "If that email exists, a reset link has been sent." });
