@@ -30,24 +30,22 @@ async function getBalancesAndSuggestions(roomId) {
     where: { roomId },
     include: { user: { select: { id: true, name: true, upiId: true, phoneNumber: true } } },
   });
-  const memberIdsList = members.map((m) => m.user.id);
-  const memberIds = new Set(memberIdsList);
 
   const [expenses, allSettlements] = await Promise.all([
     prisma.expense.findMany({ where: { roomId }, include: { shares: true } }),
     prisma.settlement.findMany({
-      where: { payer: { in: memberIdsList }, receiver: { in: memberIdsList } },
+      where: { roomId },
+      include: {
+        payerUser: { select: { name: true } },
+        receiverUser: { select: { name: true } },
+      },
       orderBy: { date: "desc" },
     }),
   ]);
   
-  const roomSettlements = allSettlements.filter(
-    (s) => s.status === "settled" && memberIds.has(s.payer) && memberIds.has(s.receiver)
-  );
+  const roomSettlements = allSettlements.filter((s) => s.status === "settled");
 
-  const pendingSettlements = allSettlements.filter(
-    (s) => s.status === "pending" && memberIds.has(s.payer) && memberIds.has(s.receiver)
-  );
+  const pendingSettlements = allSettlements.filter((s) => s.status === "pending");
 
   const forEngine = expenses.map((e) => ({
     paidBy: e.paidBy,
@@ -91,31 +89,33 @@ async function getBalancesAndSuggestions(roomId) {
     };
   });
 
-  const allMessages = allSettlements
-    .filter((s) => memberIds.has(s.payer) && memberIds.has(s.receiver))
-    .map((s) => ({
-      ...s,
-      id: s.id,
-      amount: Number(s.amount),
-      payer: s.payer,
-      receiver: s.receiver,
-      fromName: nameById[s.payer] || "Unknown",
-      toName: nameById[s.receiver] || "Unknown",
-      paymentMethod: s.paymentMethod || "Cash",
-      status: s.status,
-      date: s.date,
-    }));
+  const allMessages = allSettlements.map((s) => ({
+    id: s.id,
+    roomId: s.roomId,
+    amount: Number(s.amount),
+    payer: s.payer,
+    receiver: s.receiver,
+    fromName: nameById[s.payer] || s.payerUser?.name || "Unknown",
+    toName: nameById[s.receiver] || s.receiverUser?.name || "Unknown",
+    paymentMethod: s.paymentMethod || "Cash",
+    status: s.status,
+    date: s.date,
+  }));
 
   return {
     netBalances,
     suggestions: formattedSuggestions,
     pendingSettlements: pendingSettlements.map((s) => ({
-      ...s,
       id: s.id,
+      roomId: s.roomId,
       amount: Number(s.amount),
-      fromName: nameById[s.payer] || "Unknown",
-      toName: nameById[s.receiver] || "Unknown",
+      payer: s.payer,
+      receiver: s.receiver,
+      fromName: nameById[s.payer] || s.payerUser?.name || "Unknown",
+      toName: nameById[s.receiver] || s.receiverUser?.name || "Unknown",
       paymentMethod: s.paymentMethod || "Cash",
+      status: s.status,
+      date: s.date,
     })),
     allMessages,
     nameById,
@@ -137,15 +137,14 @@ async function getSuggestions(req, res, next) {
 }
 
 // GET /api/rooms/:id/settlements
-// History of settlements already logged for this room's members.
+// History of settlements already logged for this specific room.
 async function listSettlements(req, res, next) {
   try {
     const roomId = req.params.id;
-    const room = await loadMembership(roomId, req.user.id);
-    const memberIds = room.members.map((m) => m.userId);
+    await loadMembership(roomId, req.user.id);
 
     const settlements = await prisma.settlement.findMany({
-      where: { payer: { in: memberIds }, receiver: { in: memberIds } },
+      where: { roomId },
       include: {
         payerUser: { select: { id: true, name: true } },
         receiverUser: { select: { id: true, name: true } },
@@ -197,11 +196,11 @@ async function createSettlement(req, res, next) {
     let targetPending = null;
 
     if (pendingId) {
-      targetPending = await prisma.settlement.findUnique({ where: { id: pendingId } });
+      targetPending = await prisma.settlement.findFirst({ where: { id: pendingId, roomId } });
     }
     if (!targetPending && status === "settled") {
       targetPending = await prisma.settlement.findFirst({
-        where: { payer, receiver, status: "pending" },
+        where: { roomId, payer, receiver, status: "pending" },
         orderBy: { date: "desc" },
       });
     }
@@ -221,9 +220,9 @@ async function createSettlement(req, res, next) {
         },
       });
     } else {
-      // Create new settlement message record
+      // Create new settlement message record scoped strictly to this room
       settlement = await prisma.settlement.create({
-        data: { payer, receiver, amount, status, paymentMethod: paymentMethod || "Cash" },
+        data: { roomId, payer, receiver, amount, status, paymentMethod: paymentMethod || "Cash" },
         include: {
           payerUser: { select: { id: true, name: true } },
           receiverUser: { select: { id: true, name: true } },
@@ -254,8 +253,8 @@ async function deletePendingSettlement(req, res, next) {
     const { id: roomId, settlementId } = req.params;
     await loadMembership(roomId, req.user.id);
 
-    const existing = await prisma.settlement.findUnique({
-      where: { id: settlementId },
+    const existing = await prisma.settlement.findFirst({
+      where: { id: settlementId, roomId },
     });
 
     if (!existing) {
@@ -280,8 +279,8 @@ async function updateSettlementMethod(req, res, next) {
     await loadMembership(roomId, req.user.id);
     const { paymentMethod } = req.body;
 
-    const existing = await prisma.settlement.findUnique({
-      where: { id: settlementId },
+    const existing = await prisma.settlement.findFirst({
+      where: { id: settlementId, roomId },
     });
 
     if (!existing) {

@@ -9,6 +9,7 @@ const roomRoutes = require("./routes/room.routes");
 const uploadRoutes = require("./routes/upload.routes");
 const { errorHandler } = require("./middleware/errorHandler");
 const { startReminderScheduler } = require("./services/reminderScheduler");
+const { ensureSettlementRoomScope } = require("./db/ensureSchema");
 
 const app = express();
 
@@ -39,7 +40,18 @@ app.use((req, res) => {
 app.use(errorHandler);
 
 const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => {
-  console.log(`SplitMate API listening on http://localhost:${PORT}`);
-  startReminderScheduler();
-});
+
+async function startServer() {
+  try {
+    await ensureSettlementRoomScope();
+  } catch (err) {
+    console.error("[ensureSchema] Failed to verify settlements.room_id schema:", err.message);
+  }
+
+  app.listen(PORT, () => {
+    console.log(`SplitMate API listening on http://localhost:${PORT}`);
+    startReminderScheduler();
+  });
+}
+
+startServer();

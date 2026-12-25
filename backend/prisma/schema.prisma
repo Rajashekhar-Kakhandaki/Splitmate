@@ -54,11 +54,12 @@ model Room {
   createdBy String   @map("created_by")
   createdAt DateTime @default(now())
 
-  creator   User              @relation("RoomCreator", fields: [createdBy], references: [id])
-  members   RoomMember[]
-  expenses  Expense[]
-  recurring RecurringExpense[]
-  budget    RoomBudget?
+  creator     User               @relation("RoomCreator", fields: [createdBy], references: [id])
+  members     RoomMember[]
+  expenses    Expense[]
+  settlements Settlement[]
+  recurring   RecurringExpense[]
+  budget      RoomBudget?
 
   @@map("rooms")
 }
@@ -121,17 +122,20 @@ model PersonalExpense {
 }
 
 model Settlement {
-  id       String            @id @default(uuid())
-  payer    String
-  receiver String
-  amount   Decimal           @db.Decimal(10, 2)
-  date          DateTime          @default(now())
-  status        SettlementStatus  @default(pending)
-  paymentMethod String?           @map("payment_method")
+  id            String           @id @default(uuid())
+  roomId        String?          @map("room_id")
+  payer         String
+  receiver      String
+  amount        Decimal          @db.Decimal(10, 2)
+  date          DateTime         @default(now())
+  status        SettlementStatus @default(pending)
+  paymentMethod String?          @map("payment_method")
 
-  payerUser    User @relation("SettlementPayer", fields: [payer], references: [id])
-  receiverUser User @relation("SettlementReceiver", fields: [receiver], references: [id])
+  room         Room? @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  payerUser    User  @relation("SettlementPayer", fields: [payer], references: [id])
+  receiverUser User  @relation("SettlementReceiver", fields: [receiver], references: [id])
 
+  @@index([roomId])
   @@map("settlements")
 }
 
